@@ -16,9 +16,9 @@ A React and TypeScript single-page client for ChatService, a real-time chat back
 
 - React 18, TypeScript (strict), Vite 6
 - React Router 7
-- Axios for REST calls
+- `openapi-fetch` for REST, with types generated from ChatService's OpenAPI document by `openapi-typescript`
+- TanStack Query for server state (rooms, conversations, message history)
 - `@microsoft/signalr` for the chat hub
-- `jwt-decode` to read user claims from the access token
 - ESLint
 - Plain CSS with design tokens as CSS variables (`src/index.css`)
 
@@ -26,9 +26,9 @@ A React and TypeScript single-page client for ChatService, a real-time chat back
 
 ```
 src/
-  api/          axios client, typed calls (auth, rooms, users, conversations), API types, error helpers
-  auth/         token decoding (claims, expiry)
-  contexts/     AuthProvider (session), ChatProvider (hub connection, rooms, DMs, presence, unread counts)
+  api/          generated schema, openapi-fetch client with auth middleware, auth calls, queries and mutations, error helpers
+  auth/         in-memory access token, single-flight refresh
+  contexts/     AuthProvider (session), ChatProvider (hub connection, presence, unread counts, cache updates from hub events)
   components/
     Auth/       sign-in and registration pages
     Layout/     app shell (sidebar + outlet)
@@ -57,28 +57,41 @@ npm run dev       # Vite dev server, http://localhost:5173
 npm run build     # type-check and production build
 npm run lint
 npm run preview   # serve the production build
+npm run gen:api   # regenerate src/api/schema.d.ts (ChatService must be running on localhost:5223)
 ```
+
+Run `npm run gen:api` after any ChatService API change and commit the result.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `VITE_API_URL` | `http://localhost:5223` | ChatService origin. REST calls go to `<VITE_API_URL>/api`, the hub is `<VITE_API_URL>/chat`. |
+| `VITE_API_URL` | `http://localhost:5223` | ChatService origin. REST calls go to `<VITE_API_URL>/api/v1`, the hub is `<VITE_API_URL>/chat`. |
 
 Copy `.env.example` to `.env.local` to override it. ChatService's CORS policy allows only `http://localhost:5173`, so keep the dev server on that port.
 
 ## How it talks to ChatService
 
-- **Auth:** `POST /api/users/register` and `POST /api/users/login`. The token is stored in `localStorage` and sent as a bearer header. A 401 from any other call signs the user out; the session also ends when the token expires (there is no refresh flow).
-- **Users:** `GET /api/users?search=` for the new-message search.
-- **Rooms:** `GET /api/rooms`, `POST /api/rooms`, `GET /api/rooms/{id}`, `POST /api/rooms/{id}/join`, `DELETE /api/rooms/{id}/membership`, `GET /api/rooms/{id}/messages?page&pageSize`, and the invite pair `GET /api/rooms/invites/{code}` and `POST /api/rooms/invites/{code}/join`.
-- **Direct messages:** `GET /api/conversations/direct` and `GET /api/conversations/direct/{userId}/messages?page&pageSize`.
-- **Chat hub (`/chat`):** one connection per signed-in user, token passed through `accessTokenFactory`. The server adds the connection to every member room's group, including rooms joined later over REST. The client invokes `SendRoomMessage`, `SendDirectMessage`, `Typing`, `TypingDirect` and `GetOnlineUsers`, and listens for `ReceiveMessage`, `ReceiveDirectMessage`, `UserTyping`, `UserTypingDirect`, `UserJoinedRoom`, `UserLeftRoom`, `UserOnline` and `UserOffline`.
+All REST routes are under `/api/v1`; ids are GUID strings and timestamps are `...OnUtc`. Request and response types come from `src/api/schema.d.ts`, generated from the API's OpenAPI document.
+
+- **Auth flow:**
+  - `POST /api/v1/auth/register` and `POST /api/v1/auth/login` (login returns `{ accessToken }` and sets an httpOnly refresh cookie).
+  - The access token (15 minutes) is kept in memory only (`src/auth/accessToken.ts`), never in `localStorage` or `sessionStorage`. The refresh token is the httpOnly cookie, so page scripts never see it; auth calls use `credentials: 'include'` so the browser stores and sends it.
+  - On app start the client calls `POST /api/v1/auth/refresh`: success keeps the token and loads `GET /api/v1/users/me`, a 401 shows the login page.
+  - An `openapi-fetch` middleware (`src/api/client.ts`) adds the bearer header to non-auth requests. On a 401 it runs one shared refresh (concurrent requests share it, because each refresh rotates the cookie), retries the original request once, and signs out if the refresh fails. Auth endpoints are never retried.
+  - The SignalR `accessTokenFactory` returns a valid token, refreshing first if it expires within about a minute.
+  - Log out calls `POST /api/v1/auth/logout`, stops the hub connection, and clears the token and the query cache.
+- **Server state:** TanStack Query holds the current user, rooms, room details, direct conversations, user search, invite previews and message history (`useInfiniteQuery`; live hub messages are written into the newest page). Mutations (create, join, leave, join by invite) invalidate the room queries.
+- **Errors:** ProblemDetails (RFC 9457) with a stable `code`; validation errors carry per-field `errors` shown next to the inputs (`src/api/errors.ts`).
+- **Users:** `GET /api/v1/users?search=` (by name) for the new-message search.
+- **Rooms:** `GET /api/v1/rooms`, `POST /api/v1/rooms` (returns the new id), `GET /api/v1/rooms/{id}`, `POST /api/v1/rooms/{id}/join`, `DELETE /api/v1/rooms/{id}/membership`, `GET /api/v1/rooms/{id}/messages?page&pageSize`, and the invite pair `GET /api/v1/rooms/invites/{code}` and `POST /api/v1/rooms/invites/{code}/join`.
+- **Direct messages:** `GET /api/v1/conversations/direct` and `GET /api/v1/conversations/direct/{userId}/messages?page&pageSize`.
+- **Chat hub (`/chat`):** one connection per signed-in user. The server adds the connection to every member room's group, including rooms joined later over REST. The client invokes `SendRoomMessage`, `SendDirectMessage`, `Typing`, `TypingDirect` and `GetOnlineUsers`, and listens for `ReceiveMessage`, `ReceiveDirectMessage`, `UserTyping`, `UserTypingDirect`, `UserJoinedRoom`, `UserLeftRoom`, `UserOnline` and `UserOffline`. Join and leave events and hub reconnects invalidate the cached queries.
 
 Any change to an API call, DTO field or hub method must match the ChatService controllers and `ChatHub`.
 
 ## Known limitations
 
-- The access token is kept in `localStorage`, and there is no refresh token.
+- The session is restored from the refresh cookie, which the server marks `Secure` and `SameSite=Strict`; sign-in over plain http works only on `localhost`. Tabs take turns refreshing the rotating cookie through a Web Lock; in a browser without `navigator.locks`, two tabs refreshing at the same moment can race and end the session.
 - Unread counts live in memory and reset on reload.
 - There are no tests.

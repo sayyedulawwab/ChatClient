@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '../../api/errors';
+import { useUserSearch } from '../../api/queries';
 import type { UserSummary } from '../../api/types';
-import { searchUsers } from '../../api/users';
 import { useChat } from '../../contexts/chat';
 import { Avatar } from '../ui/Avatar';
 import { SearchIcon } from '../ui/Icons';
@@ -10,30 +10,19 @@ import { Modal } from '../ui/Modal';
 
 const NewMessageModal = ({ onClose }: { onClose: () => void }) => {
   const [search, setSearch] = useState('');
-  const [users, setUsers] = useState<UserSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const { onlineUsers } = useChat();
   const navigate = useNavigate();
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    const timeout = window.setTimeout(() => {
-      searchUsers(search)
-        .then((result) => {
-          if (cancelled) return;
-          setUsers(result);
-          setError(null);
-        })
-        .catch((err: unknown) => !cancelled && setError(getErrorMessage(err, 'Could not search users.')))
-        .finally(() => !cancelled && setLoading(false));
-    }, 250);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-    };
+    const timeout = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(timeout);
   }, [search]);
+
+  const query = useUserSearch(debouncedSearch);
+  const users = query.data ?? [];
+  const loading = query.isPending;
+  const error = query.isError ? getErrorMessage(query.error, 'Could not search users.') : null;
 
   const open = (user: UserSummary) => {
     onClose();
@@ -45,7 +34,7 @@ const NewMessageModal = ({ onClose }: { onClose: () => void }) => {
       <label className="search-field">
         <SearchIcon />
         <input
-          placeholder="Search people by name or email"
+          placeholder="Search people by name"
           aria-label="Search people"
           value={search}
           onChange={(e) => setSearch(e.target.value)}

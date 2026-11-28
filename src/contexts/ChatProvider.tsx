@@ -1,23 +1,19 @@
-import {
-  HubConnection,
-  HubConnectionBuilder,
-  HubConnectionState,
-  LogLevel,
-} from '@microsoft/signalr';
+import { HubConnection, HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
+import { useQueryClient } from '@tanstack/react-query';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getDirectConversations } from '../api/conversations';
-import { getRooms } from '../api/rooms';
-import type { DirectConversation, Member, Message, RoomSummary } from '../api/types';
+import { queryKeys } from '../api/queries';
+import type { DirectConversation, Message } from '../api/types';
+import { getValidAccessToken } from '../auth/session';
 import { HUB_URL } from '../config';
 import { useAuth, useSession } from './auth';
 import { ActiveThread, ChatContext, ChatContextValue, ConnectionStatus, useHubEvent } from './chat';
 
-const increment = (counts: Readonly<Record<number, number>>, key: number) => ({
+const increment = (counts: Readonly<Record<string, number>>, key: string) => ({
   ...counts,
   [key]: (counts[key] ?? 0) + 1,
 });
 
-const clear = (counts: Readonly<Record<number, number>>, key: number) => {
+const clear = (counts: Readonly<Record<string, number>>, key: string) => {
   if (!counts[key]) return counts;
   const next = { ...counts };
   delete next[key];
@@ -27,53 +23,36 @@ const clear = (counts: Readonly<Record<number, number>>, key: number) => {
 export const ChatProvider = ({ children }: { children: ReactNode }) => {
   const session = useSession();
   const { logout } = useAuth();
+  const queryClient = useQueryClient();
   const [connection, setConnection] = useState<HubConnection | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
-  const [onlineUsers, setOnlineUsers] = useState<ReadonlySet<number>>(new Set());
-  const [rooms, setRooms] = useState<RoomSummary[]>([]);
-  const [roomsLoaded, setRoomsLoaded] = useState(false);
-  const [directs, setDirects] = useState<DirectConversation[]>([]);
-  const [unreadRooms, setUnreadRooms] = useState<Record<number, number>>({});
-  const [unreadDirects, setUnreadDirects] = useState<Record<number, number>>({});
+  const [onlineUsers, setOnlineUsers] = useState<ReadonlySet<string>>(new Set());
+  const [unreadRooms, setUnreadRooms] = useState<Record<string, number>>({});
+  const [unreadDirects, setUnreadDirects] = useState<Record<string, number>>({});
   const activeThreadRef = useRef<ActiveThread>(null);
-
-  const refreshRooms = useCallback(async () => {
-    try {
-      setRooms(await getRooms());
-    } catch (error) {
-      console.error('Failed to load rooms', error);
-    } finally {
-      setRoomsLoaded(true);
-    }
-  }, []);
-
-  const refreshDirects = useCallback(async () => {
-    try {
-      setDirects(await getDirectConversations());
-    } catch (error) {
-      console.error('Failed to load direct messages', error);
-    }
-  }, []);
 
   const refreshOnline = useCallback(async (hub: HubConnection) => {
     try {
-      const ids = await hub.invoke<number[]>('GetOnlineUsers');
+      const ids = await hub.invoke<string[]>('GetOnlineUsers');
       setOnlineUsers(new Set(ids));
     } catch (error) {
       console.error('Failed to load online users', error);
     }
   }, []);
 
-  useEffect(() => {
-    void refreshRooms();
-    void refreshDirects();
-  }, [refreshRooms, refreshDirects]);
+  // After a reconnect, rooms, members, conversations and message history may have changed while the connection was down.
+  const refreshAfterReconnect = useCallback(
+    (hub: HubConnection) => {
+      void refreshOnline(hub);
+      void queryClient.invalidateQueries();
+    },
+    [queryClient, refreshOnline],
+  );
 
-  // One hub connection per signed-in token.
+  // One hub connection per signed-in user. The token factory returns a fresh token on every (re)connect.
   useEffect(() => {
-    const token = session.token;
     const hub = new HubConnectionBuilder()
-      .withUrl(HUB_URL, { accessTokenFactory: () => token })
+      .withUrl(HUB_URL, { accessTokenFactory: getValidAccessToken })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build();
@@ -85,9 +64,7 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       if (disposed) return;
       setStatus('connected');
       // The server re-subscribes the connection to all member rooms on connect.
-      void refreshOnline(hub);
-      void refreshRooms();
-      void refreshDirects();
+      refreshAfterReconnect(hub);
     });
     hub.onclose(() => !disposed && setStatus('disconnected'));
 
@@ -116,7 +93,7 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       setConnection(null);
       void hub.stop();
     };
-  }, [session.token, logout, refreshOnline, refreshRooms, refreshDirects]);
+  }, [session.userId, logout, refreshOnline, refreshAfterReconnect]);
 
   const retry = useCallback(() => {
     if (!connection || connection.state !== HubConnectionState.Disconnected) return;
@@ -125,15 +102,13 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
       .start()
       .then(() => {
         setStatus('connected');
-        void refreshOnline(connection);
-        void refreshRooms();
-        void refreshDirects();
+        refreshAfterReconnect(connection);
       })
       .catch((error: unknown) => {
         setStatus('disconnected');
         console.error('Reconnect failed', error);
       });
-  }, [connection, refreshOnline, refreshRooms, refreshDirects]);
+  }, [connection, refreshAfterReconnect]);
 
   const invoke = useCallback(
     async <T,>(method: string, ...args: unknown[]): Promise<T> => {
@@ -151,11 +126,11 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
     if (thread?.kind === 'dm') setUnreadDirects((counts) => clear(counts, thread.id));
   }, []);
 
-  useHubEvent(connection, 'UserOnline', (userId: number) => {
+  useHubEvent(connection, 'UserOnline', (userId: string) => {
     setOnlineUsers((current) => new Set(current).add(userId));
   });
 
-  useHubEvent(connection, 'UserOffline', (userId: number) => {
+  useHubEvent(connection, 'UserOffline', (userId: string) => {
     setOnlineUsers((current) => {
       const next = new Set(current);
       next.delete(userId);
@@ -164,23 +139,25 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
   });
 
   useHubEvent(connection, 'ReceiveMessage', (message: Message) => {
-    if (message.roomId === null || message.senderId === session.userId) return;
+    if (message.roomId == null || message.senderId === session.userId) return;
+    const roomId = message.roomId;
     const active = activeThreadRef.current;
-    if (active?.kind === 'room' && active.id === message.roomId) return;
-    setUnreadRooms((counts) => increment(counts, message.roomId as number));
+    if (active?.kind === 'room' && active.id === roomId) return;
+    setUnreadRooms((counts) => increment(counts, roomId));
   });
 
-  useHubEvent(connection, 'ReceiveDirectMessage', (message: Message, recipientId: number) => {
+  useHubEvent(connection, 'ReceiveDirectMessage', (message: Message, recipientId: string) => {
     const partnerId = message.senderId === session.userId ? recipientId : message.senderId;
-    if (directs.some((d) => d.userId === partnerId)) {
-      setDirects((current) => {
-        const existing = current.find((d) => d.userId === partnerId);
-        if (!existing) return current;
-        const updated: DirectConversation = { ...existing, lastMessage: message, updatedOn: message.createdOn };
+    const known = queryClient.getQueryData<DirectConversation[]>(queryKeys.directs)?.some((d) => d.userId === partnerId);
+    if (known) {
+      queryClient.setQueryData<DirectConversation[]>(queryKeys.directs, (current) => {
+        const existing = current?.find((d) => d.userId === partnerId);
+        if (!current || !existing) return current;
+        const updated: DirectConversation = { ...existing, lastMessage: message, updatedOnUtc: message.createdOnUtc };
         return [updated, ...current.filter((d) => d.userId !== partnerId)];
       });
     } else {
-      void refreshDirects();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.directs });
     }
 
     if (message.senderId === session.userId) return;
@@ -189,55 +166,20 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
     setUnreadDirects((counts) => increment(counts, partnerId));
   });
 
-  useHubEvent(connection, 'UserJoinedRoom', (roomId: number, member: Member) => {
-    if (member.userId === session.userId) {
-      void refreshRooms();
-      return;
-    }
-    setRooms((current) => current.map((r) => (r.id === roomId ? { ...r, memberCount: r.memberCount + 1 } : r)));
+  // Membership changes refresh the room list (member counts) and every cached room's member list.
+  useHubEvent(connection, 'UserJoinedRoom', () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.rooms });
   });
 
-  useHubEvent(connection, 'UserLeftRoom', (roomId: number, userId: number) => {
-    if (userId === session.userId) {
-      void refreshRooms();
-      return;
-    }
-    setRooms((current) =>
-      current.map((r) => (r.id === roomId ? { ...r, memberCount: Math.max(0, r.memberCount - 1) } : r)),
-    );
+  useHubEvent(connection, 'UserLeftRoom', (roomId: string, userId: string) => {
+    // Cached details of a room the user just left still say they are a member.
+    if (userId === session.userId) queryClient.removeQueries({ queryKey: queryKeys.room(roomId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.rooms });
   });
 
   const value = useMemo<ChatContextValue>(
-    () => ({
-      connection,
-      status,
-      retry,
-      onlineUsers,
-      rooms,
-      roomsLoaded,
-      refreshRooms,
-      directs,
-      refreshDirects,
-      unreadRooms,
-      unreadDirects,
-      setActiveThread,
-      invoke,
-    }),
-    [
-      connection,
-      status,
-      retry,
-      onlineUsers,
-      rooms,
-      roomsLoaded,
-      refreshRooms,
-      directs,
-      refreshDirects,
-      unreadRooms,
-      unreadDirects,
-      setActiveThread,
-      invoke,
-    ],
+    () => ({ connection, status, retry, onlineUsers, unreadRooms, unreadDirects, setActiveThread, invoke }),
+    [connection, status, retry, onlineUsers, unreadRooms, unreadDirects, setActiveThread, invoke],
   );
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;

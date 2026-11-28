@@ -1,10 +1,9 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { getApiError, getErrorMessage, getStatus } from '../../api/errors';
-import { getRoom } from '../../api/rooms';
+import { getErrorCode, getErrorMessage, getStatus } from '../../api/errors';
+import { useRoom, useRoomActions, useRooms } from '../../api/queries';
 import type { RoomDetails } from '../../api/types';
-import { useChat } from '../../contexts/chat';
-import { useRoomActions } from '../../contexts/useRoomActions';
+import { isGuid } from '../../lib/ids';
 import { pluralize } from '../../lib/format';
 import { useShell } from '../../lib/shell';
 import { HashIcon, LockIcon, MenuIcon } from '../ui/Icons';
@@ -18,41 +17,24 @@ type LoadState =
   | { kind: 'error'; message: string };
 
 const RoomView = () => {
-  const params = useParams<{ roomId: string }>();
-  const roomId = Number(params.roomId);
-  const [state, setState] = useState<LoadState>({ kind: 'loading' });
+  const roomId = useParams<{ roomId: string }>().roomId?.toLowerCase(); // The API sends lower-case ids.
+  const validId = isGuid(roomId) ? roomId : undefined;
+  const query = useRoom(validId);
   const { openSidebar } = useShell();
 
-  // Only the latest load may set state, so a slow response for another room is dropped.
-  const requestRef = useRef(0);
-
-  const load = useCallback(async () => {
-    const request = ++requestRef.current;
-    if (!Number.isInteger(roomId) || roomId <= 0) {
-      setState({ kind: 'notFound' });
-      return;
-    }
-    try {
-      const room = await getRoom(roomId);
-      if (request !== requestRef.current || room.id !== roomId) return;
-      setState({ kind: 'ready', room });
-    } catch (err) {
-      if (request !== requestRef.current) return;
-      const status = getStatus(err);
-      if (status === 404) setState({ kind: 'notFound' });
-      else if (status === 403) setState({ kind: 'private' });
-      else setState({ kind: 'error', message: getErrorMessage(err, 'Could not load the room.') });
-    }
-  }, [roomId]);
-
-  useEffect(() => {
-    setState({ kind: 'loading' });
-    // Loading the next room bumps the request counter, which drops any response still in flight for this one.
-    void load();
-  }, [load]);
+  // The query is keyed by room id, so a slow response for another room can never land here.
+  let state: LoadState;
+  if (!validId) state = { kind: 'notFound' };
+  else if (query.data) state = { kind: 'ready', room: query.data };
+  else if (query.isError) {
+    const status = getStatus(query.error);
+    if (status === 404) state = { kind: 'notFound' };
+    else if (status === 403) state = { kind: 'private' };
+    else state = { kind: 'error', message: getErrorMessage(query.error, 'Could not load the room.') };
+  } else state = { kind: 'loading' };
 
   if (state.kind === 'ready' && state.room.isMember) {
-    return <RoomChat key={state.room.id} room={state.room} onRoomChanged={load} />;
+    return <RoomChat key={state.room.id} room={state.room} />;
   }
 
   return (
@@ -80,19 +62,18 @@ const RoomView = () => {
           <div className="card center">
             <h2>Something went wrong</h2>
             <p className="muted">{state.message}</p>
-            <button type="button" className="button" onClick={() => void load()}>
+            <button type="button" className="button" onClick={() => void query.refetch()}>
               Try again
             </button>
           </div>
         )}
-        {state.kind === 'private' && <JoinCard roomId={roomId} isPrivate onJoined={load} />}
+        {state.kind === 'private' && validId && <JoinCard roomId={validId} isPrivate />}
         {state.kind === 'ready' && (
           <JoinCard
-            roomId={roomId}
+            roomId={state.room.id}
             isPrivate={state.room.isPrivate}
             name={state.room.name}
             memberCount={state.room.members.length}
-            onJoined={load}
           />
         )}
       </div>
@@ -101,16 +82,15 @@ const RoomView = () => {
 };
 
 interface JoinCardProps {
-  roomId: number;
+  roomId: string;
   isPrivate: boolean;
   name?: string;
   memberCount?: number;
-  onJoined: () => Promise<void>;
 }
 
-const JoinCard = ({ roomId, isPrivate, name, memberCount, onJoined }: JoinCardProps) => {
+const JoinCard = ({ roomId, isPrivate, name, memberCount }: JoinCardProps) => {
   const { join } = useRoomActions();
-  const { rooms } = useChat();
+  const { rooms } = useRooms();
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -123,12 +103,11 @@ const JoinCard = ({ roomId, isPrivate, name, memberCount, onJoined }: JoinCardPr
     setJoining(true);
     setError(null);
     try {
-      await join(roomId, isPrivate ? password : null);
-      await onJoined();
+      // Joining refreshes the cached room, which swaps this card for the chat.
+      await join({ roomId, password: isPrivate ? password : null });
     } catch (err) {
-      const apiError = getApiError(err);
       setError(
-        apiError?.name === 'Room.InvalidPassword'
+        getErrorCode(err) === 'Room.InvalidPassword'
           ? 'That password is not right.'
           : getErrorMessage(err, 'Could not join the room.'),
       );

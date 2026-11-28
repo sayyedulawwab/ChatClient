@@ -1,68 +1,17 @@
-// Shapes returned by ChatService. Keep in step with its controllers and ChatHub.
+// App types derived from the generated OpenAPI schema (`npm run gen:api`); don't hand-write DTOs here.
+import type { components } from './schema';
 
-export interface ApiError {
-  name: string;
-  description: string;
-  code: number;
-  errors?: ApiError[];
-}
+type Schemas = components['schemas'];
 
-export interface AccessTokenResponse {
-  accessToken: string;
-  username: string;
-}
+export type UserSummary = Schemas['UserResponse'];
+export type Member = Schemas['MemberResponse'];
+export type RoomDetails = Schemas['RoomDetailsResponse'];
+export type Message = Schemas['MessageResponse'];
+export type MessagePage = Schemas['MessagePageResponse'];
+export type DirectConversation = Schemas['DirectConversationResponse'];
 
-export interface UserSummary {
-  id: number;
-  name: string;
-}
+/** The generated schema types `memberCount` as `number | string`; the API always sends a number. */
+export type RoomSummary = Omit<Schemas['RoomSummaryResponse'], 'memberCount'> & { memberCount: number };
 
+/** The schema leaves `role` as a plain string; these are the values the API sends. */
 export type MemberRole = 'Admin' | 'Member';
-
-export interface Member {
-  userId: number;
-  name: string;
-  role: MemberRole;
-  joinedOn: string;
-}
-
-export interface RoomSummary {
-  id: number;
-  name: string;
-  isPrivate: boolean;
-  memberCount: number;
-  isMember: boolean;
-}
-
-export interface RoomDetails {
-  id: number;
-  name: string;
-  isPrivate: boolean;
-  isMember: boolean;
-  inviteCode: string | null;
-  createdOn: string;
-  members: Member[];
-}
-
-export interface Message {
-  id: string;
-  conversationId: string;
-  roomId: number | null;
-  senderId: number;
-  senderName: string;
-  content: string;
-  createdOn: string;
-}
-
-export interface MessagePage {
-  messages: Message[];
-  hasMore: boolean;
-}
-
-export interface DirectConversation {
-  conversationId: string;
-  userId: number;
-  userName: string;
-  lastMessage: Message | null;
-  updatedOn: string;
-}

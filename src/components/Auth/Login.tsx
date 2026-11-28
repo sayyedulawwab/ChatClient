@@ -5,17 +5,19 @@ import { getErrorMessage, getStatus } from '../../api/errors';
 import { useAuth } from '../../contexts/auth';
 import { returnPath } from '../../lib/navigation';
 import { AuthLayout } from './AuthLayout';
+import { AuthLoading } from './AuthLoading';
 
 const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const { login, isAuthenticated } = useAuth();
+  const { login, isAuthenticated, isLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const target = returnPath(location.state);
 
+  if (isLoading) return <AuthLoading />;
   if (isAuthenticated) return <Navigate to={target} replace />;
 
   const handleSubmit = async (event: FormEvent) => {
@@ -23,8 +25,7 @@ const Login = () => {
     setSubmitting(true);
     setError(null);
     try {
-      const { accessToken } = await apiLogin(email, password);
-      login(accessToken);
+      await login(await apiLogin(email, password));
       navigate(target, { replace: true });
     } catch (err) {
       setError(getStatus(err) === 401 ? 'Invalid email or password.' : getErrorMessage(err, 'Login failed.'));

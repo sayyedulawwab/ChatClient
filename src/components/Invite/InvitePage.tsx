@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getErrorMessage, getStatus } from '../../api/errors';
-import { getInvite } from '../../api/rooms';
+import { useInvite, useRoomActions } from '../../api/queries';
 import type { RoomSummary } from '../../api/types';
-import { useRoomActions } from '../../contexts/useRoomActions';
 import { pluralize } from '../../lib/format';
 import { useShell } from '../../lib/shell';
 import { HashIcon, LockIcon, MenuIcon } from '../ui/Icons';
@@ -16,30 +15,20 @@ type InviteState =
 
 const InvitePage = () => {
   const { code = '' } = useParams<{ code: string }>();
-  const [state, setState] = useState<InviteState>({ kind: 'loading' });
+  const invite = useInvite(code);
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const { joinInvite } = useRoomActions();
   const navigate = useNavigate();
   const { openSidebar } = useShell();
 
-  useEffect(() => {
-    let cancelled = false;
-    setState({ kind: 'loading' });
-    getInvite(code)
-      .then((room) => !cancelled && setState({ kind: 'ready', room }))
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setState(
-          getStatus(err) === 404
-            ? { kind: 'notFound' }
-            : { kind: 'error', message: getErrorMessage(err, 'Could not load the invite.') },
-        );
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [code]);
+  const state: InviteState = invite.isPending
+    ? { kind: 'loading' }
+    : invite.isError
+      ? getStatus(invite.error) === 404
+        ? { kind: 'notFound' }
+        : { kind: 'error', message: getErrorMessage(invite.error, 'Could not load the invite.') }
+      : { kind: 'ready', room: invite.data };
 
   const accept = async () => {
     setJoining(true);

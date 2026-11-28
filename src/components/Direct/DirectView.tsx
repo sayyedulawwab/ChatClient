@@ -1,14 +1,13 @@
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { getDirectMessages } from '../../api/conversations';
+import { useDirects, useMessageThread } from '../../api/queries';
 import type { Message } from '../../api/types';
 import { useSession } from '../../contexts/auth';
 import { useChat, useHubEvent } from '../../contexts/chat';
+import { isGuid } from '../../lib/ids';
 import { useShell } from '../../lib/shell';
 import Composer from '../Chat/Composer';
 import MessageList from '../Chat/MessageList';
-import { useMessageThread } from '../Chat/useMessageThread';
-import { useOnReconnected } from '../Chat/useOnReconnected';
 import { useTypingUsers } from '../Chat/useTypingUsers';
 import { Avatar } from '../ui/Avatar';
 import { MenuIcon } from '../ui/Icons';
@@ -16,15 +15,15 @@ import { MenuIcon } from '../ui/Icons';
 /** Validates the route before any request goes out, and remounts the thread per partner. */
 const DirectView = () => {
   const params = useParams<{ userId: string }>();
-  const partnerId = Number(params.userId);
+  const partnerId = params.userId?.toLowerCase(); // The API sends lower-case ids.
   const session = useSession();
 
-  if (!Number.isInteger(partnerId) || partnerId <= 0 || partnerId === session.userId) {
+  if (!isGuid(partnerId) || partnerId === session.userId) {
     return (
       <section className="thread">
         <div className="thread-center">
           <div className="card center">
-            <h2>{partnerId === session.userId ? "That's you" : 'Conversation not found'}</h2>
+            <h2>{isGuid(partnerId) ? "That's you" : 'Conversation not found'}</h2>
             <p className="muted">Pick someone else to message.</p>
             <Link to="/" className="button">
               Back home
@@ -38,17 +37,14 @@ const DirectView = () => {
   return <DirectThread key={partnerId} partnerId={partnerId} />;
 };
 
-const DirectThread = ({ partnerId }: { partnerId: number }) => {
+const DirectThread = ({ partnerId }: { partnerId: string }) => {
   const location = useLocation();
   const session = useSession();
-  const { connection, status, invoke, onlineUsers, directs, setActiveThread } = useChat();
+  const { connection, status, invoke, onlineUsers, setActiveThread } = useChat();
+  const directs = useDirects();
   const { openSidebar } = useShell();
 
-  const fetchPage = useCallback(
-    (page: number, pageSize: number) => getDirectMessages(partnerId, page, pageSize),
-    [partnerId],
-  );
-  const thread = useMessageThread(`dm-${partnerId}`, fetchPage);
+  const thread = useMessageThread('dm', partnerId);
   const typing = useTypingUsers(`dm-${partnerId}`);
 
   useEffect(() => {
@@ -56,20 +52,15 @@ const DirectThread = ({ partnerId }: { partnerId: number }) => {
     return () => setActiveThread(null);
   }, [partnerId, setActiveThread]);
 
-  useHubEvent(connection, 'ReceiveDirectMessage', (message: Message, recipientId: number) => {
+  useHubEvent(connection, 'ReceiveDirectMessage', (message: Message, recipientId: string) => {
     const partner = message.senderId === session.userId ? recipientId : message.senderId;
     if (partner !== partnerId) return;
     thread.append(message);
     typing.remove(message.senderId);
   });
 
-  useHubEvent(connection, 'UserTypingDirect', (userId: number, username: string) => {
+  useHubEvent(connection, 'UserTypingDirect', (userId: string, username: string) => {
     if (userId === partnerId) typing.add(userId, username);
-  });
-
-  // Pick up messages sent while the connection was down.
-  useOnReconnected(status, () => {
-    void thread.refresh();
   });
 
   const stateName = (location.state as { name?: unknown } | null)?.name;
@@ -77,7 +68,7 @@ const DirectThread = ({ partnerId }: { partnerId: number }) => {
     (typeof stateName === 'string' ? stateName : undefined) ??
     directs.find((d) => d.userId === partnerId)?.userName ??
     thread.messages.find((m) => m.senderId === partnerId)?.senderName ??
-    `User ${partnerId}`;
+    'Direct message';
   const online = onlineUsers.has(partnerId);
 
   const sendMessage = async (content: string) => {
@@ -112,7 +103,7 @@ const DirectThread = ({ partnerId }: { partnerId: number }) => {
             error={thread.error}
             olderError={thread.olderError}
             typingNames={typing.names}
-            onLoadOlder={() => void thread.loadOlder()}
+            onLoadOlder={thread.loadOlder}
             emptyState={
               <>
                 <Avatar name={partnerName} seed={partnerId} size="lg" />

@@ -1,7 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getErrorMessage, getFieldErrors } from '../../api/errors';
-import { useRoomActions } from '../../contexts/useRoomActions';
+import { useRoomActions } from '../../api/queries';
 import { Modal } from '../ui/Modal';
 
 const CreateRoomModal = ({ onClose }: { onClose: () => void }) => {
@@ -28,7 +28,7 @@ const CreateRoomModal = ({ onClose }: { onClose: () => void }) => {
     }
     setSubmitting(true);
     try {
-      const room = await create(name.trim(), isPrivate ? password : null);
+      const room = await create({ name: name.trim(), password: isPrivate ? password : null });
       onClose();
       navigate(`/rooms/${room.id}`);
     } catch (err) {
