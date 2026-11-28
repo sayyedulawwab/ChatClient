@@ -1,41 +1,71 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { FormEvent, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { login as apiLogin } from '../../api/auth';
-import { useAuth } from '../../contexts/AuthContext';
+import { getErrorMessage, getStatus } from '../../api/errors';
+import { useAuth } from '../../contexts/auth';
+import { returnPath } from '../../lib/navigation';
+import { AuthLayout } from './AuthLayout';
 
 const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const { login } = useAuth(); // Access login from context
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const { login, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const target = returnPath(location.state);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  if (isAuthenticated) return <Navigate to={target} replace />;
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setError(null);
     try {
       const { accessToken } = await apiLogin(email, password);
-      login(accessToken); // Save token and username in context
-      navigate(`/select-room`); // Navigate to the select-room-action route
-    } catch (error) {
-      console.error('Login failed', error);
+      login(accessToken);
+      navigate(target, { replace: true });
+    } catch (err) {
+      setError(getStatus(err) === 401 ? 'Invalid email or password.' : getErrorMessage(err, 'Login failed.'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit}>
-      <input
-        type="email"
-        placeholder="Email"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-      />
-      <input
-        type="password"
-        placeholder="Password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
-      <button type="submit">Login</button>
-    </form>
+    <AuthLayout title="Welcome back" subtitle="Sign in to continue to your rooms.">
+      <form className="form" onSubmit={handleSubmit} noValidate>
+        {error && (
+          <p className="alert alert-error" role="alert">
+            {error}
+          </p>
+        )}
+        <label className="field">
+          <span>Email</span>
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        </label>
+        <label className="field">
+          <span>Password</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </label>
+        <button type="submit" className="button button-primary button-block" disabled={submitting}>
+          {submitting ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+      <p className="auth-switch">
+        New here?{' '}
+        <Link to="/register" state={location.state}>
+          Create an account
+        </Link>
+      </p>
+    </AuthLayout>
   );
 };
 
