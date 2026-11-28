@@ -9,7 +9,7 @@ interface TypingEntry {
 
 /** Who is typing in the current thread; entries expire after a few seconds without a new event. */
 export const useTypingUsers = (threadKey: string) => {
-  const [typing, setTyping] = useState<Record<number, TypingEntry>>({});
+  const [typing, setTyping] = useState<Record<string, TypingEntry>>({});
 
   useEffect(() => {
     setTyping({});
@@ -22,10 +22,10 @@ export const useTypingUsers = (threadKey: string) => {
     const interval = window.setInterval(() => {
       const now = Date.now();
       setTyping((current) => {
-        const next: Record<number, TypingEntry> = {};
+        const next: Record<string, TypingEntry> = {};
         let changed = false;
         for (const [id, entry] of Object.entries(current)) {
-          if (entry.expiresAt > now) next[Number(id)] = entry;
+          if (entry.expiresAt > now) next[id] = entry;
           else changed = true;
         }
         return changed ? next : current;
@@ -34,11 +34,11 @@ export const useTypingUsers = (threadKey: string) => {
     return () => window.clearInterval(interval);
   }, [hasEntries]);
 
-  const add = useCallback((userId: number, username: string) => {
+  const add = useCallback((userId: string, username: string) => {
     setTyping((current) => ({ ...current, [userId]: { username, expiresAt: Date.now() + TYPING_TTL_MS } }));
   }, []);
 
-  const remove = useCallback((userId: number) => {
+  const remove = useCallback((userId: string) => {
     setTyping((current) => {
       if (!current[userId]) return current;
       const next = { ...current };

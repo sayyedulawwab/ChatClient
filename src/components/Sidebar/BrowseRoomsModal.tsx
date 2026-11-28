@@ -1,26 +1,26 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '../../api/errors';
+import { useRoomActions, useRooms } from '../../api/queries';
 import type { RoomSummary } from '../../api/types';
-import { useChat } from '../../contexts/chat';
-import { useRoomActions } from '../../contexts/useRoomActions';
 import { pluralize } from '../../lib/format';
 import { HashIcon, LockIcon, SearchIcon } from '../ui/Icons';
 import { Modal } from '../ui/Modal';
 
 const BrowseRoomsModal = ({ onClose }: { onClose: () => void }) => {
-  const { rooms, roomsLoaded, refreshRooms } = useChat();
+  const { rooms, roomsLoaded, refetchRooms } = useRooms();
   const { join } = useRoomActions();
   const navigate = useNavigate();
   const [filter, setFilter] = useState('');
-  const [joiningId, setJoiningId] = useState<number | null>(null);
+  const [joiningId, setJoiningId] = useState<string | null>(null);
   const [passwordFor, setPasswordFor] = useState<RoomSummary | null>(null);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
+  // Rooms may have been created or joined by others since the list was loaded.
   useEffect(() => {
-    void refreshRooms();
-  }, [refreshRooms]);
+    void refetchRooms();
+  }, [refetchRooms]);
 
   const available = rooms
     .filter((room) => !room.isMember)
@@ -30,7 +30,7 @@ const BrowseRoomsModal = ({ onClose }: { onClose: () => void }) => {
     setError(null);
     setJoiningId(room.id);
     try {
-      await join(room.id, roomPassword ?? null);
+      await join({ roomId: room.id, password: roomPassword ?? null });
       onClose();
       navigate(`/rooms/${room.id}`);
     } catch (err) {

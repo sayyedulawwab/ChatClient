@@ -1,23 +1,19 @@
 import type { HubConnection } from '@microsoft/signalr';
 import { createContext, useContext, useEffect, useRef } from 'react';
-import type { DirectConversation, Member, Message, RoomSummary } from '../api/types';
+import type { Member, Message } from '../api/types';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
-export type ActiveThread = { kind: 'room'; id: number } | { kind: 'dm'; id: number } | null;
+export type ActiveThread = { kind: 'room'; id: string } | { kind: 'dm'; id: string } | null;
 
+/** Rooms, conversations and other server data come from TanStack Query (`src/api/queries.ts`); this holds the live connection state. */
 export interface ChatContextValue {
   connection: HubConnection | null;
   status: ConnectionStatus;
   retry: () => void;
-  onlineUsers: ReadonlySet<number>;
-  rooms: RoomSummary[];
-  roomsLoaded: boolean;
-  refreshRooms: () => Promise<void>;
-  directs: DirectConversation[];
-  refreshDirects: () => Promise<void>;
-  unreadRooms: Readonly<Record<number, number>>;
-  unreadDirects: Readonly<Record<number, number>>;
+  onlineUsers: ReadonlySet<string>;
+  unreadRooms: Readonly<Record<string, number>>;
+  unreadDirects: Readonly<Record<string, number>>;
   setActiveThread: (thread: ActiveThread) => void;
   /** Invokes a hub method; rejects if the connection is not up. */
   invoke: <T = void>(method: string, ...args: unknown[]) => Promise<T>;
@@ -33,16 +29,16 @@ export const useChat = (): ChatContextValue => {
   return context;
 };
 
-/** Server-to-client hub events and their arguments (see the contract). */
+/** Server-to-client hub events and their arguments (see the contract). Ids are GUID strings. */
 export interface HubEvents {
   ReceiveMessage: [message: Message];
-  ReceiveDirectMessage: [message: Message, recipientId: number];
-  UserTyping: [roomId: number, userId: number, username: string];
-  UserTypingDirect: [userId: number, username: string];
-  UserJoinedRoom: [roomId: number, member: Member];
-  UserLeftRoom: [roomId: number, userId: number];
-  UserOnline: [userId: number];
-  UserOffline: [userId: number];
+  ReceiveDirectMessage: [message: Message, recipientId: string];
+  UserTyping: [roomId: string, userId: string, username: string];
+  UserTypingDirect: [userId: string, username: string];
+  UserJoinedRoom: [roomId: string, member: Member];
+  UserLeftRoom: [roomId: string, userId: string];
+  UserOnline: [userId: string];
+  UserOffline: [userId: string];
 }
 
 /** Subscribes to a hub event for the lifetime of the component. The handler may change between renders. */

@@ -8,7 +8,7 @@ const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 interface MessageListProps {
   messages: Message[];
-  myId: number;
+  myId: string;
   hasMore: boolean;
   loading: boolean;
   loadingOlder: boolean;
@@ -22,8 +22,8 @@ interface MessageListProps {
 const startsGroup = (message: Message, previous: Message | undefined) =>
   !previous ||
   previous.senderId !== message.senderId ||
-  !isSameDay(previous.createdOn, message.createdOn) ||
-  new Date(message.createdOn).getTime() - new Date(previous.createdOn).getTime() > GROUP_WINDOW_MS;
+  !isSameDay(previous.createdOnUtc, message.createdOnUtc) ||
+  new Date(message.createdOnUtc).getTime() - new Date(previous.createdOnUtc).getTime() > GROUP_WINDOW_MS;
 
 const MessageList = ({
   messages,
@@ -104,14 +104,14 @@ const MessageList = ({
         ) : (
           messages.map((message, index) => {
             const previous = messages[index - 1];
-            const newDay = !previous || !isSameDay(previous.createdOn, message.createdOn);
+            const newDay = !previous || !isSameDay(previous.createdOnUtc, message.createdOnUtc);
             const grouped = !startsGroup(message, previous);
             const mine = message.senderId === myId;
             return (
               <Fragment key={message.id}>
                 {newDay && (
                   <div className="day-divider">
-                    <span>{formatDayLabel(message.createdOn)}</span>
+                    <span>{formatDayLabel(message.createdOnUtc)}</span>
                   </div>
                 )}
                 <div className={`message ${mine ? 'is-mine' : ''} ${grouped ? 'is-grouped' : ''}`}>
@@ -119,8 +119,8 @@ const MessageList = ({
                     {!grouped ? (
                       <Avatar name={message.senderName} seed={message.senderId} size="sm" />
                     ) : (
-                      <time className="message-hover-time" dateTime={message.createdOn}>
-                        {formatTime(message.createdOn)}
+                      <time className="message-hover-time" dateTime={message.createdOnUtc}>
+                        {formatTime(message.createdOnUtc)}
                       </time>
                     )}
                   </div>
@@ -128,7 +128,7 @@ const MessageList = ({
                     {!grouped && (
                       <div className="message-meta">
                         <strong>{mine ? 'You' : message.senderName}</strong>
-                        <time dateTime={message.createdOn}>{formatTime(message.createdOn)}</time>
+                        <time dateTime={message.createdOnUtc}>{formatTime(message.createdOnUtc)}</time>
                       </div>
                     )}
                     <p className="message-content">{message.content}</p>

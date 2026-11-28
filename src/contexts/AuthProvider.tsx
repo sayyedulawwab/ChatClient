@@ -1,66 +1,120 @@
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { setUnauthorizedHandler } from '../api/apiClient';
-import { decodeSession, Session, TOKEN_KEY } from '../auth/token';
-import { AuthContext, AuthContextValue } from './auth';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { logout as apiLogout } from '../api/auth';
+import { meQueryOptions } from '../api/queries';
+import { clearAccessToken, setAccessToken } from '../auth/accessToken';
+import { refreshAccessToken, setSessionExpiredHandler } from '../auth/session';
+import { AuthContext, AuthContextValue, Session } from './auth';
 
-const readStoredSession = (): Session | null => {
-  const session = decodeSession(localStorage.getItem(TOKEN_KEY));
-  if (!session) localStorage.removeItem(TOKEN_KEY);
-  return session;
-};
+// The access token was stored here by the first version of the client.
+const LEGACY_TOKEN_KEY = 'token';
+
+/** `loading`: restoring the session on start. `active`: an access token is held. `none`: signed out. */
+type Phase = 'loading' | 'active' | 'none';
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  // Decoded synchronously so the first render already knows the user.
-  const [session, setSession] = useState<Session | null>(readStoredSession);
-
+  const queryClient = useQueryClient();
+  const [phase, setPhase] = useState<Phase>('loading');
   const [signedOutByUser, setSignedOutByUser] = useState(false);
 
+  const me = useQuery({ ...meQueryOptions, enabled: phase === 'active' });
+
+  const endSession = useCallback(
+    (byUser: boolean) => {
+      clearAccessToken();
+      setSignedOutByUser(byUser);
+      setPhase('none');
+      queryClient.clear();
+    },
+    [queryClient],
+  );
+
+  // While the user signs out, a request in flight can get a 401 and fail to refresh (the cookie was just
+  // revoked); that expiry must not turn a deliberate sign-out into "session expired".
+  const signingOut = useRef(false);
+
   const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
-    setSignedOutByUser(false);
-    setSession(null);
-  }, []);
+    if (!signingOut.current) endSession(false);
+  }, [endSession]);
 
-  const signOut = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
-    setSignedOutByUser(true);
-    setSession(null);
-  }, []);
-
-  const login = useCallback((token: string) => {
-    const next = decodeSession(token);
-    if (!next) {
-      throw new Error('The server returned an invalid or expired token.');
+  const signOut = useCallback(async () => {
+    signingOut.current = true;
+    try {
+      await apiLogout();
+    } catch (error) {
+      // The cookie may outlive a failed call, but the local session still ends.
+      console.warn('Logout request failed', error);
     }
-    localStorage.setItem(TOKEN_KEY, token);
-    setSignedOutByUser(false);
-    setSession(next);
+    // Leaving the signed-in routes unmounts ChatProvider, which stops the hub connection.
+    endSession(true);
+    signingOut.current = false;
+  }, [endSession]);
+
+  const login = useCallback(
+    async (accessToken: string) => {
+      setAccessToken(accessToken);
+      try {
+        await queryClient.fetchQuery(meQueryOptions);
+      } catch (error) {
+        clearAccessToken();
+        throw error;
+      }
+      setSignedOutByUser(false);
+      setPhase('active');
+    },
+    [queryClient],
+  );
+
+  // On start: drop the old localStorage token, then try to restore the session from the refresh cookie.
+  useEffect(() => {
+    try {
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
+    } catch {
+      // Storage may be unavailable; there is nothing to clean up then.
+    }
+    let cancelled = false;
+    refreshAccessToken()
+      .then((token) => {
+        if (!cancelled) setPhase(token ? 'active' : 'none');
+      })
+      .catch((error: unknown) => {
+        console.error('Could not restore the session', error);
+        if (!cancelled) setPhase('none');
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(logout);
-    return () => setUnauthorizedHandler(null);
+    setSessionExpiredHandler(logout);
+    return () => setSessionExpiredHandler(null);
   }, [logout]);
 
-  // Log out when the token expires (there is no refresh flow).
+  // The access token is valid but the user can't be loaded (e.g. the server is down): sign in again.
   useEffect(() => {
-    if (!session?.expiresAt) return;
-    const timeout = window.setTimeout(logout, Math.max(0, session.expiresAt - Date.now()));
-    return () => window.clearTimeout(timeout);
-  }, [session, logout]);
+    if (phase === 'active' && me.isError) {
+      console.error('Could not load the current user', me.error);
+      endSession(false);
+    }
+  }, [phase, me.isError, me.error, endSession]);
 
-  // Keep tabs in sync.
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === TOKEN_KEY) setSession(decodeSession(event.newValue));
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  const session = useMemo<Session | null>(
+    () => (phase === 'active' && me.data ? { userId: me.data.id, username: me.data.name } : null),
+    [phase, me.data],
+  );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ session, isAuthenticated: session !== null, signedOutByUser, login, logout, signOut }),
-    [session, signedOutByUser, login, logout, signOut],
+    () => ({
+      session,
+      isAuthenticated: session !== null,
+      isLoading: phase === 'loading' || (phase === 'active' && me.isPending),
+      signedOutByUser,
+      login,
+      logout,
+      signOut,
+    }),
+    [session, phase, me.isPending, signedOutByUser, login, logout, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

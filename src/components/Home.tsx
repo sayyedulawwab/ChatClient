@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRooms } from '../api/queries';
 import { useSession } from '../contexts/auth';
 import { useChat } from '../contexts/chat';
 import { useShell } from '../lib/shell';
@@ -9,7 +10,8 @@ import NewMessageModal from './Sidebar/NewMessageModal';
 
 const Home = () => {
   const session = useSession();
-  const { rooms, onlineUsers } = useChat();
+  const { onlineUsers } = useChat();
+  const { rooms } = useRooms();
   const { openSidebar } = useShell();
   const [modal, setModal] = useState<'create' | 'browse' | 'dm' | null>(null);
   const joined = rooms.filter((r) => r.isMember).length;

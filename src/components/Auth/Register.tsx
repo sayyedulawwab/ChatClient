@@ -1,10 +1,11 @@
 import { FormEvent, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { login as apiLogin, register } from '../../api/auth';
-import { getApiError, getErrorMessage, getFieldErrors } from '../../api/errors';
+import { getErrorMessage, getFieldErrors, hasFieldErrors } from '../../api/errors';
 import { useAuth } from '../../contexts/auth';
 import { returnPath } from '../../lib/navigation';
 import { AuthLayout } from './AuthLayout';
+import { AuthLoading } from './AuthLoading';
 
 const Register = () => {
   const [name, setName] = useState('');
@@ -14,11 +15,12 @@ const Register = () => {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
-  const { login, isAuthenticated } = useAuth();
+  const { login, isAuthenticated, isLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const target = returnPath(location.state);
 
+  if (isLoading) return <AuthLoading />;
   if (isAuthenticated) return <Navigate to={target} replace />;
 
   const handleSubmit = async (event: FormEvent) => {
@@ -32,14 +34,12 @@ const Register = () => {
     setSubmitting(true);
     try {
       await register(name, email, password);
-      const { accessToken } = await apiLogin(email, password);
-      login(accessToken);
+      await login(await apiLogin(email, password));
       navigate(target, { replace: true });
     } catch (err) {
       const fields = getFieldErrors(err);
       setFieldErrors(fields);
-      const apiError = getApiError(err);
-      if (Object.keys(fields).length === 0 || !apiError?.errors) {
+      if (!hasFieldErrors(err)) {
         setError(getErrorMessage(err, 'Registration failed.'));
       }
     } finally {
@@ -99,7 +99,7 @@ const Register = () => {
             aria-describedby={fieldErrors.password ? 'password-error' : undefined}
             required
           />
-          {fieldError('password') ?? <small className="field-hint">At least 6 characters.</small>}
+          {fieldError('password') ?? <small className="field-hint">At least 8 characters.</small>}
         </label>
         <label className="field">
           <span>Confirm password</span>

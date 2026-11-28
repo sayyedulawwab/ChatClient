@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '../../api/errors';
-import { getRoomMessages } from '../../api/rooms';
-import type { Member, Message, RoomDetails } from '../../api/types';
+import { useMessageThread, useRoomActions } from '../../api/queries';
+import type { Message, RoomDetails } from '../../api/types';
 import { useSession } from '../../contexts/auth';
 import { useChat, useHubEvent } from '../../contexts/chat';
-import { useRoomActions } from '../../contexts/useRoomActions';
 import { pluralize } from '../../lib/format';
 import { useShell } from '../../lib/shell';
 import Composer from '../Chat/Composer';
 import MessageList from '../Chat/MessageList';
-import { useMessageThread } from '../Chat/useMessageThread';
-import { useOnReconnected } from '../Chat/useOnReconnected';
 import { useTypingUsers } from '../Chat/useTypingUsers';
 import { HashIcon, LinkIcon, LockIcon, MenuIcon, UsersIcon } from '../ui/Icons';
 import { Modal } from '../ui/Modal';
@@ -19,30 +16,24 @@ import MembersPanel from './MembersPanel';
 
 interface RoomChatProps {
   room: RoomDetails;
-  onRoomChanged: () => Promise<void>;
 }
 
-const RoomChat = ({ room, onRoomChanged }: RoomChatProps) => {
+const RoomChat = ({ room }: RoomChatProps) => {
   const session = useSession();
   const { connection, status, invoke, setActiveThread } = useChat();
-  const { leave } = useRoomActions();
+  const { leave, forgetRoom } = useRoomActions();
   const { openSidebar } = useShell();
   const navigate = useNavigate();
-  const [members, setMembers] = useState<Member[]>(room.members);
+  // Members come from the cached room, which the hub's join/leave events and a reconnect refresh.
+  const members = room.members;
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1100px)').matches);
   const [copied, setCopied] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
 
-  const fetchPage = useCallback(
-    (page: number, pageSize: number) => getRoomMessages(room.id, page, pageSize),
-    [room.id],
-  );
-  const thread = useMessageThread(`room-${room.id}`, fetchPage);
+  const thread = useMessageThread('room', room.id);
   const typing = useTypingUsers(`room-${room.id}`);
-
-  useEffect(() => setMembers(room.members), [room.members]);
 
   useEffect(() => {
     setActiveThread({ kind: 'room', id: room.id });
@@ -55,28 +46,12 @@ const RoomChat = ({ room, onRoomChanged }: RoomChatProps) => {
     typing.remove(message.senderId);
   });
 
-  useHubEvent(connection, 'UserTyping', (roomId: number, userId: number, username: string) => {
+  useHubEvent(connection, 'UserTyping', (roomId: string, userId: string, username: string) => {
     if (roomId === room.id && userId !== session.userId) typing.add(userId, username);
   });
 
-  useHubEvent(connection, 'UserJoinedRoom', (roomId: number, member: Member) => {
-    if (roomId !== room.id) return;
-    setMembers((current) => (current.some((m) => m.userId === member.userId) ? current : [...current, member]));
-  });
-
-  useHubEvent(connection, 'UserLeftRoom', (roomId: number, userId: number) => {
-    if (roomId !== room.id) return;
-    if (userId === session.userId) {
-      navigate('/', { replace: true });
-      return;
-    }
-    setMembers((current) => current.filter((m) => m.userId !== userId));
-  });
-
-  // Members and messages may have changed while the connection was down.
-  useOnReconnected(status, () => {
-    void onRoomChanged();
-    void thread.refresh();
+  useHubEvent(connection, 'UserLeftRoom', (roomId: string, userId: string) => {
+    if (roomId === room.id && userId === session.userId) navigate('/', { replace: true });
   });
 
   const sendMessage = async (content: string) => {
@@ -106,6 +81,7 @@ const RoomChat = ({ room, onRoomChanged }: RoomChatProps) => {
     try {
       await leave(room.id);
       navigate('/', { replace: true });
+      forgetRoom(room.id);
     } catch (err) {
       setLeaveError(getErrorMessage(err, 'Could not leave the room.'));
       setLeaving(false);
@@ -164,7 +140,7 @@ const RoomChat = ({ room, onRoomChanged }: RoomChatProps) => {
             error={thread.error}
             olderError={thread.olderError}
             typingNames={typing.names}
-            onLoadOlder={() => void thread.loadOlder()}
+            onLoadOlder={thread.loadOlder}
             emptyState={
               <>
                 <h2>Welcome to {room.name}</h2>

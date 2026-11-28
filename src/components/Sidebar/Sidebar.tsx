@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { useDirects, useRooms } from '../../api/queries';
 import { useAuth, useSession } from '../../contexts/auth';
 import { ConnectionStatus, useChat } from '../../contexts/chat';
 import { formatShort } from '../../lib/format';
@@ -28,7 +29,9 @@ const Badge = ({ count }: { count: number | undefined }) =>
 const Sidebar = ({ onClose }: { onClose: () => void }) => {
   const session = useSession();
   const { signOut } = useAuth();
-  const { status, retry, rooms, roomsLoaded, directs, onlineUsers, unreadRooms, unreadDirects } = useChat();
+  const { status, retry, onlineUsers, unreadRooms, unreadDirects } = useChat();
+  const { rooms, roomsLoaded } = useRooms();
+  const directs = useDirects();
   const [modal, setModal] = useState<ModalKind>(null);
   const myRooms = rooms.filter((room) => room.isMember);
 
@@ -37,7 +40,7 @@ const Sidebar = ({ onClose }: { onClose: () => void }) => {
       <div className="sidebar-header">
         <Avatar name={session.username} seed={session.userId} online={status === 'connected'} />
         <div className="sidebar-user">
-          <strong title={session.email}>{session.username}</strong>
+          <strong>{session.username}</strong>
           <span className={`status status-${status}`}>
             {STATUS_LABEL[status]}
             {status === 'disconnected' && (
@@ -47,7 +50,7 @@ const Sidebar = ({ onClose }: { onClose: () => void }) => {
             )}
           </span>
         </div>
-        <button type="button" className="icon-button" onClick={signOut} aria-label="Log out" title="Log out">
+        <button type="button" className="icon-button" onClick={() => void signOut()} aria-label="Log out" title="Log out">
           <LogOutIcon />
         </button>
         <button type="button" className="icon-button sidebar-close" onClick={onClose} aria-label="Close menu">
@@ -160,7 +163,7 @@ const Sidebar = ({ onClose }: { onClose: () => void }) => {
                       )}
                     </span>
                     <span className="nav-meta">
-                      {dm.lastMessage && <small>{formatShort(dm.lastMessage.createdOn)}</small>}
+                      {dm.lastMessage && <small>{formatShort(dm.lastMessage.createdOnUtc)}</small>}
                       <Badge count={unreadDirects[dm.userId]} />
                     </span>
                   </NavLink>
