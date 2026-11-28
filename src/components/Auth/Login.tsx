@@ -25,7 +25,8 @@ const Login = () => {
     setSubmitting(true);
     setError(null);
     try {
-      await login(await apiLogin(email, password));
+      await apiLogin(email, password);
+      await login();
       navigate(target, { replace: true });
     } catch (err) {
       setError(getStatus(err) === 401 ? 'Invalid email or password.' : getErrorMessage(err, 'Login failed.'));

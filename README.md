@@ -27,7 +27,7 @@ A React and TypeScript single-page client for ChatService, a real-time chat back
 ```
 src/
   api/          generated schema, openapi-fetch client with auth middleware, auth calls, queries and mutations, error helpers
-  auth/         in-memory access token, single-flight refresh
+  auth/         single-flight cookie refresh, session expiry
   contexts/     AuthProvider (session), ChatProvider (hub connection, presence, unread counts, cache updates from hub events)
   components/
     Auth/       sign-in and registration pages
@@ -75,12 +75,12 @@ Copy `.env.example` to `.env.local` to override it. ChatService's CORS policy al
 All REST routes are under `/api/v1`; ids are GUID strings and timestamps are `...OnUtc`. Request and response types come from `src/api/schema.d.ts`, generated from the API's OpenAPI document.
 
 - **Auth flow:**
-  - `POST /api/v1/auth/register` and `POST /api/v1/auth/login` (login returns `{ accessToken }` and sets an httpOnly refresh cookie).
-  - The access token (15 minutes) is kept in memory only (`src/auth/accessToken.ts`), never in `localStorage` or `sessionStorage`. The refresh token is the httpOnly cookie, so page scripts never see it; auth calls use `credentials: 'include'` so the browser stores and sends it.
-  - On app start the client calls `POST /api/v1/auth/refresh`: success keeps the token and loads `GET /api/v1/users/me`, a 401 shows the login page.
-  - An `openapi-fetch` middleware (`src/api/client.ts`) adds the bearer header to non-auth requests. On a 401 it runs one shared refresh (concurrent requests share it, because each refresh rotates the cookie), retries the original request once, and signs out if the refresh fails. Auth endpoints are never retried.
-  - The SignalR `accessTokenFactory` returns a valid token, refreshing first if it expires within about a minute.
-  - Log out calls `POST /api/v1/auth/logout`, stops the hub connection, and clears the token and the query cache.
+  - The client never handles a token. `POST /api/v1/auth/login` sets two httpOnly cookies (access token for 15 minutes, refresh token), and every request sends them (`credentials: 'include'`), so page scripts never see either. Nothing is stored in `localStorage` or `sessionStorage`.
+  - Every request also sends `X-CSRF: 1` (`src/api/csrf.ts`); ChatService rejects writes without it.
+  - On app start the client loads `GET /api/v1/users/me`: success signs in, a 401 that a refresh can't fix shows the login page.
+  - An `openapi-fetch` middleware (`src/api/client.ts`) handles a 401 on non-auth requests: one shared refresh (concurrent requests share it, because each refresh rotates the cookie), one retry of the original request, sign-out if the refresh fails. Auth endpoints are never retried.
+  - The hub connection sends the cookie too. Its handshake can't go through the 401 retry, so before every (re)connect the client renews the cookies if they may be near expiry (`ensureFreshSession`, run from SignalR's `accessTokenFactory`, which returns no token).
+  - Log out calls `POST /api/v1/auth/logout` (the server clears both cookies), stops the hub connection and clears the query cache.
 - **Server state:** TanStack Query holds the current user, rooms, room details, direct conversations, user search, invite previews and message history (`useInfiniteQuery`; live hub messages are written into the newest page). Mutations (create, join, leave, join by invite) invalidate the room queries.
 - **Errors:** ProblemDetails (RFC 9457) with a stable `code`; validation errors carry per-field `errors` shown next to the inputs (`src/api/errors.ts`).
 - **Users:** `GET /api/v1/users?search=` (by name) for the new-message search.
@@ -92,6 +92,6 @@ Any change to an API call, DTO field or hub method must match the ChatService co
 
 ## Known limitations
 
-- The session is restored from the refresh cookie, which the server marks `Secure` and `SameSite=Strict`; sign-in over plain http works only on `localhost`. Tabs take turns refreshing the rotating cookie through a Web Lock; in a browser without `navigator.locks`, two tabs refreshing at the same moment can race and end the session.
+- The auth cookies are `Secure` and `SameSite=Strict`: sign-in over plain http works only on `localhost`, and the client must be served from the same site as the API. Tabs take turns refreshing the rotating cookie through a Web Lock; in a browser without `navigator.locks`, two tabs refreshing at the same moment can race and end the session.
 - Unread counts live in memory and reset on reload.
 - There are no tests.

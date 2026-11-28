@@ -659,16 +659,12 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description No Content */
+                204: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "text/plain": components["schemas"]["AccessTokenResponse"];
-                        "application/json": components["schemas"]["AccessTokenResponse"];
-                        "text/json": components["schemas"]["AccessTokenResponse"];
-                    };
+                    content?: never;
                 };
                 default: {
                     headers: {
@@ -706,16 +702,12 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description No Content */
+                204: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content: {
-                        "text/plain": components["schemas"]["AccessTokenResponse"];
-                        "application/json": components["schemas"]["AccessTokenResponse"];
-                        "text/json": components["schemas"]["AccessTokenResponse"];
-                    };
+                    content?: never;
                 };
                 default: {
                     headers: {
@@ -782,9 +774,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        AccessTokenResponse: {
-            accessToken: string;
-        };
         CreateRoomRequest: {
             name: string;
             password: null | string;

@@ -2,14 +2,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { logout as apiLogout } from '../api/auth';
 import { meQueryOptions } from '../api/queries';
-import { clearAccessToken, setAccessToken } from '../auth/accessToken';
-import { refreshAccessToken, setSessionExpiredHandler } from '../auth/session';
+import { markSessionRenewed, setSessionExpiredHandler } from '../auth/session';
 import { AuthContext, AuthContextValue, Session } from './auth';
 
 // The access token was stored here by the first version of the client.
 const LEGACY_TOKEN_KEY = 'token';
 
-/** `loading`: restoring the session on start. `active`: an access token is held. `none`: signed out. */
+/** `loading`: checking the auth cookies on start. `active`: signed in. `none`: signed out. */
 type Phase = 'loading' | 'active' | 'none';
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
@@ -21,7 +20,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const endSession = useCallback(
     (byUser: boolean) => {
-      clearAccessToken();
       setSignedOutByUser(byUser);
       setPhase('none');
       queryClient.clear();
@@ -50,22 +48,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     signingOut.current = false;
   }, [endSession]);
 
-  const login = useCallback(
-    async (accessToken: string) => {
-      setAccessToken(accessToken);
-      try {
-        await queryClient.fetchQuery(meQueryOptions);
-      } catch (error) {
-        clearAccessToken();
-        throw error;
-      }
-      setSignedOutByUser(false);
-      setPhase('active');
-    },
-    [queryClient],
-  );
+  // Called after the login request set the cookies; resolves once the current user is loaded.
+  const login = useCallback(async () => {
+    markSessionRenewed();
+    await queryClient.fetchQuery(meQueryOptions);
+    setSignedOutByUser(false);
+    setPhase('active');
+  }, [queryClient]);
 
-  // On start: drop the old localStorage token, then try to restore the session from the refresh cookie.
+  // On start: drop the old localStorage token, then ask who is signed in. The browser sends the cookies; an
+  // expired access token gets one refresh and a retry from the API client, so no separate restore step is needed.
   useEffect(() => {
     try {
       localStorage.removeItem(LEGACY_TOKEN_KEY);
@@ -73,18 +65,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // Storage may be unavailable; there is nothing to clean up then.
     }
     let cancelled = false;
-    refreshAccessToken()
-      .then((token) => {
-        if (!cancelled) setPhase(token ? 'active' : 'none');
+    queryClient
+      .fetchQuery(meQueryOptions)
+      .then(() => {
+        if (!cancelled) setPhase('active');
       })
-      .catch((error: unknown) => {
-        console.error('Could not restore the session', error);
+      .catch(() => {
         if (!cancelled) setPhase('none');
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     setSessionExpiredHandler(logout);

@@ -8,12 +8,12 @@ export interface Session {
 export interface AuthContextValue {
   session: Session | null;
   isAuthenticated: boolean;
-  /** True while the app is restoring the session from the refresh cookie on start. */
+  /** True while the app checks the auth cookies on start. */
   isLoading: boolean;
   /** True after the user clicked Log out, so the sign-in page doesn't send them back where they were. */
   signedOutByUser: boolean;
-  /** Starts a session from a fresh access token; resolves once the current user is loaded. */
-  login: (accessToken: string) => Promise<void>;
+  /** Starts the session after the login request set the cookies; resolves once the current user is loaded. */
+  login: () => Promise<void>;
   /** Ends the session because it expired or the server rejected it. */
   logout: () => void;
   /** Ends the session because the user asked to: revokes the refresh token on the server first. */

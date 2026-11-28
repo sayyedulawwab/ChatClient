@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { queryKeys } from '../api/queries';
 import type { DirectConversation, Message } from '../api/types';
-import { getValidAccessToken } from '../auth/session';
+import { CSRF_HEADERS } from '../api/csrf';
+import { ensureFreshSession } from '../auth/session';
 import { HUB_URL } from '../config';
 import { useAuth, useSession } from './auth';
 import { ActiveThread, ChatContext, ChatContextValue, ConnectionStatus, useHubEvent } from './chat';
@@ -49,10 +50,19 @@ export const ChatProvider = ({ children }: { children: ReactNode }) => {
     [queryClient, refreshOnline],
   );
 
-  // One hub connection per signed-in user. The token factory returns a fresh token on every (re)connect.
+  // One hub connection per signed-in user. The browser sends the auth cookie on negotiate and the WebSocket
+  // handshake. SignalR calls accessTokenFactory before every (re)connect, so it is used only to renew the
+  // cookie first; it returns no token, and SignalR then adds no header.
   useEffect(() => {
     const hub = new HubConnectionBuilder()
-      .withUrl(HUB_URL, { accessTokenFactory: getValidAccessToken })
+      .withUrl(HUB_URL, {
+        withCredentials: true,
+        headers: CSRF_HEADERS,
+        accessTokenFactory: async () => {
+          await ensureFreshSession();
+          return '';
+        },
+      })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build();

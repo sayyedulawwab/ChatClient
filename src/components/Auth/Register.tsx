@@ -34,7 +34,8 @@ const Register = () => {
     setSubmitting(true);
     try {
       await register(name, email, password);
-      await login(await apiLogin(email, password));
+      await apiLogin(email, password);
+      await login();
       navigate(target, { replace: true });
     } catch (err) {
       const fields = getFieldErrors(err);
