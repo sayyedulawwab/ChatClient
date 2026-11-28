@@ -1,0 +1,33 @@
+import { createContext, useContext } from 'react';
+import type { Session } from '../auth/token';
+
+export interface AuthContextValue {
+  session: Session | null;
+  isAuthenticated: boolean;
+  /** True after the user clicked Log out, so the sign-in page doesn't send them back where they were. */
+  signedOutByUser: boolean;
+  login: (token: string) => void;
+  /** Ends the session because it expired or the server rejected it. */
+  logout: () => void;
+  /** Ends the session because the user asked to. */
+  signOut: () => void;
+}
+
+export const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+export const useAuth = (): AuthContextValue => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
+};
+
+/** The signed-in session; only call below a ProtectedRoute. */
+export const useSession = (): Session => {
+  const { session } = useAuth();
+  if (!session) {
+    throw new Error('useSession requires a signed-in user');
+  }
+  return session;
+};

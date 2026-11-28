@@ -1,40 +1,44 @@
 import apiClient from './apiClient';
+import type { MessagePage, RoomDetails, RoomSummary } from './types';
 
-export const createRoom = async (name: string, password: string) => {
-  const response = await apiClient.post('/rooms', { name, password });
+const passwordOrNull = (password?: string | null) =>
+  password && password.trim().length > 0 ? password : null;
+
+export const getRooms = async (): Promise<RoomSummary[]> => {
+  const response = await apiClient.get<RoomSummary[]>('/rooms');
   return response.data;
 };
 
-export const createConversation = async (roomId: string, participants: Array<string>) => {
-  const response = await apiClient.post('/conversations', { roomId, participants });
+export const createRoom = async (name: string, password?: string | null): Promise<RoomSummary> => {
+  const response = await apiClient.post<RoomSummary>('/rooms', { name, password: passwordOrNull(password) });
   return response.data;
 };
 
-export const getConversation = async(roomId: string) => {
-  try {
-    const response = await apiClient.get(`/conversations/${roomId}`);
-    return response.data;
-  } catch (error) {
-    if (error.response && error.response.status === 400) {
-      // Return null for "no conversation" case
-      return null;
-    }
-    // Rethrow other errors
-    throw error;
-  }
-}
-
-export const joinRoom = async (roomId: string) => {
-  const response = await apiClient.put(`/rooms`, { roomId });
+export const getRoom = async (roomId: number): Promise<RoomDetails> => {
+  const response = await apiClient.get<RoomDetails>(`/rooms/${roomId}`);
   return response.data;
 };
 
-export const getRoomDetails = async (roomId: string) => {
-  const response = await apiClient.get(`/rooms/${roomId}`);
+export const joinRoom = async (roomId: number, password?: string | null): Promise<RoomSummary> => {
+  const response = await apiClient.post<RoomSummary>(`/rooms/${roomId}/join`, { password: passwordOrNull(password) });
   return response.data;
 };
 
-export const getRoomMessages = async (roomId: string, page: number, pageSize: number) => {
-  const response = await apiClient.get(`/conversations/${roomId}?page=${page}&pageSize=${pageSize}`);
+export const getInvite = async (inviteCode: string): Promise<RoomSummary> => {
+  const response = await apiClient.get<RoomSummary>(`/rooms/invites/${encodeURIComponent(inviteCode)}`);
+  return response.data;
+};
+
+export const joinByInvite = async (inviteCode: string): Promise<RoomSummary> => {
+  const response = await apiClient.post<RoomSummary>(`/rooms/invites/${encodeURIComponent(inviteCode)}/join`);
+  return response.data;
+};
+
+export const leaveRoom = async (roomId: number): Promise<void> => {
+  await apiClient.delete(`/rooms/${roomId}/membership`);
+};
+
+export const getRoomMessages = async (roomId: number, page: number, pageSize: number): Promise<MessagePage> => {
+  const response = await apiClient.get<MessagePage>(`/rooms/${roomId}/messages`, { params: { page, pageSize } });
   return response.data;
 };
